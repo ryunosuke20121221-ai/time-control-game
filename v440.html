@@ -1644,15 +1644,16 @@ function processPendingXP(){
  if(!rewards||!rewards.money||typeof rewards.rewarded!=="bigint")throw new TypeError("Invalid level reward result");
  const nextMoney=BigNum.from(rewards.money),rewardGain=BigNum.sub(nextMoney,oldMoney);
  if(BigNum.cmp(nextXP,0)<0||BigNum.cmp(rewardGain,0)<0)throw new RangeError("Invalid level settlement result");
- // XP・所持金・レベルは全計算が成功した後にまとめて確定する。途中失敗時は元の状態へ戻す。
+ const nextPendingLevelUps=pendingLevelUps+ups,nextPendingReward=BigNum.add(pendingReward,rewardGain),nextPendingRewardedLevels=pendingRewardedLevels+rewards.rewarded;
+ const nextGrowthMoney=!s.admin&&BigNum.cmp(rewardGain,0)>0?BigNum.json(BigNum.add(BigNum.from(s.growthMoneyEarned||0),rewardGain)):oldGrowthMoney;
+ // XP・所持金・レベル・報酬通知用集計は全計算が成功した後にまとめて確定する。
  try{
-  setXPBN(nextXP);setMoneyBN(nextMoney);s.level=newLevel;
-  if(!s.admin&&BigNum.cmp(rewardGain,0)>0)s.growthMoneyEarned=BigNum.json(BigNum.add(BigNum.from(s.growthMoneyEarned||0),rewardGain));
+  setXPBN(nextXP);setMoneyBN(nextMoney);s.level=newLevel;s.growthMoneyEarned=nextGrowthMoney;
  }catch(commitError){
   s.xpBig=oldXpBig;s.xp=oldXp;s.moneyBig=oldMoneyBig;s.money=oldMoneyNumber;s.level=oldLevel;s.growthMoneyEarned=oldGrowthMoney;
   throw commitError;
  }
- pendingLevelUps+=ups;pendingReward=BigNum.add(pendingReward,rewardGain);pendingRewardedLevels+=rewards.rewarded;
+ pendingLevelUps=nextPendingLevelUps;pendingReward=nextPendingReward;pendingRewardedLevels=nextPendingRewardedLevels;
  const crossedUnlock=[...funcs,...buildings].some(item=>oldLevel<BigInt(item.unlock)&&newLevel>=BigInt(item.unlock));if(crossedUnlock)shopDirty=true;
  if(BigNum.cmp(nextXP,needBN())<0&&pendingLevelUps>0n){
   $("log").textContent=`レベルアップ！ +${formatStat("level",pendingLevelUps,0)}レベル。報酬対象${formatStat("level",pendingRewardedLevels,0)}回、報酬 ${moneyFmt(pendingReward)} を獲得！`;
