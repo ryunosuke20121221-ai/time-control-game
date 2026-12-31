@@ -1633,46 +1633,7 @@ function processLevelRewards(startExclusive,endInclusive){
  return {money,rewarded};
 }
 
-function processLevelRewards(startExclusive,endInclusive){
- let money=moneyBN(),rewarded=0n;
- const start=toLevelInteger(startExclusive),end=toLevelInteger(endInclusive);
- if(end<=start)return {money,rewarded};
- const bands=[
-  {from:2n,to:1000n,step:1,milestone:10,late:false},
-  {from:1001n,to:10000n,step:2,milestone:20,late:false},
-  {from:10001n,to:15000n,step:5,milestone:50,late:false},
-  {from:15001n,to:99999n,step:2,milestone:20,late:true}
- ];
- for(const band of bands){
-  const from=start>band.from-1n?start:band.from-1n,to=end<band.to?end:band.to;
-  if(to<=from)continue;
-  const result=processRewardRange(money,from,to,band.step,band.milestone,band.late);
-  money=result.money;rewarded+=result.rewarded;
- }
- // Lv100,000以降は5レベルごとに毎秒収入1秒分を獲得する。
- // 20レベルごとのマイルストーン報酬は従来どおり所持金基準で別途付与する。
- const lateStart=start>99999n?start:99999n;
- if(end>lateStart){
-  const first=(lateStart/5n+1n)*5n;
-  const last=(end/5n)*5n;
-  for(let level=first;level<=last;level+=5n){
-   const income=BigNum.mul(
-    BigNum.mul(BigNum.add(1,facilityIncomeBN()),levelMoneyMultBN(level)),
-    BigNum.mul(abilityMoneyMultBN(),(s.on&&s.mpMoneyBoost?boostMultiplier():1)*allMoneyMult())
-   );
-   money=BigNum.add(money,income);
-   rewarded++;
-   if(level%20n===0n){
-    const milestone=rewardEventValues(level,true,true);
-    money=BigNum.add(BigNum.mul(money,milestone.q),milestone.additive);
-    rewarded++;
-   }
-  }
- }
- return {money,rewarded};
-}
-
-// XP必要量は二分探索で一括判定し、報酬は周期行列で元の複利計算を維持する。
+// XP必要量と報酬を周期単位で正確に集計し、一度の精算で確定する。
 function processPendingXP(){
  const oldLevel=s.level,ups=affordableLevelCount();if(ups<=0n)return 0n;
  const currentXP=xpBN(),cost=requiredXPSum(oldLevel-1n,ups);
