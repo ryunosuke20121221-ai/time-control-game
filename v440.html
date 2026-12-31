@@ -1543,72 +1543,22 @@ function totalIncomeAtLevelBN(level){
  return BigNum.mul(BigNum.mul(BigNum.add(1,facilityIncomeBN()),levelMoney),BigNum.mul(abilityMoney,(s.on&&s.mpMoneyBoost?boostMultiplier():1)*allMoneyMult()));
 }
 function totalIncomeAtLevel(level){const n=BigNum.toNumber(totalIncomeAtLevelBN(level));return Number.isFinite(n)?n:Number.MAX_VALUE}
-function rewardEventPolynomial(milestone,rewardStep,milestoneStep,highLevel=false){
- // 通常報酬は1レベルあたり0.006秒分、マイルストーンは1レベルあたり0.004秒分の収入。
- // どのレベル帯でも平均報酬は1レベルあたり毎秒収入0.01秒分。割合複利は使わない。
- const seconds=(milestone?0.004*milestoneStep:0.006*rewardStep)*(1+shopEffect("levelReward",0.02));
- const rb=rbMultBN(),allMoney=allMoneyMult();
- const abilityFactor=s.on?(1+shopEffect("abilityMoney",0.01))*(s.mpMoneyBoost?boostMultiplier():1):1;
- const base=BigNum.mul(BigNum.mul(BigNum.add(1,facilityIncomeBN()),rb),allMoney*abilityFactor*seconds);
- const slope=highLevel?0.0025:0.025;
- const intercept=highLevel?BigNum.add(0.9975,BigNum.mul(BigNum.from(10n**68n-1n),0.0225)):BigNum.from(0.975);
- if(s.on)return {q:1,a2:BigNum.mul(base,slope*0.05),a1:BigNum.mul(base,BigNum.add(BigNum.mul(intercept,0.05),slope*1.45)),a0:BigNum.mul(base,BigNum.mul(intercept,1.45))};
- return {q:1,a2:BigNum.from(0),a1:BigNum.mul(base,slope),a0:BigNum.mul(base,intercept)};
-}
-function rewardEventValues(level,milestone,rewardStep,milestoneStep,highLevel=false){
- const p=rewardEventPolynomial(milestone,rewardStep,milestoneStep,highLevel),L=BigNum.from(level),L2=BigNum.mul(L,L);
- return {q:1,additive:BigNum.add(BigNum.add(BigNum.mul(p.a2,L2),BigNum.mul(p.a1,L)),p.a0)};
-}
-
-function matrixMultiply4(a,b){
- const z=()=>BigNum.from(0),out=Array.from({length:4},()=>Array.from({length:4},z));
- for(let i=0;i<4;i++)for(let k=0;k<4;k++){const av=a[i][k];if(BigNum.cmp(av,0)===0)continue;for(let j=0;j<4;j++){const bv=b[k][j];if(BigNum.cmp(bv,0)!==0)out[i][j]=BigNum.add(out[i][j],BigNum.mul(av,bv))}}
- return out;
-}
-function matrixApply4(m,v){
- const out=Array.from({length:4},()=>BigNum.from(0));
- for(let i=0;i<4;i++)for(let j=0;j<4;j++)if(BigNum.cmp(m[i][j],0)!==0&&BigNum.cmp(v[j],0)!==0)out[i]=BigNum.add(out[i],BigNum.mul(m[i][j],v[j]));
- return out;
-}
-function applyRewardCycles(money,firstLevelBig,rewardStep,milestoneStep,cycleCount,highLevel=false){
- money=BigNum.from(money);if(cycleCount<=0n)return money;
- const milestoneBig=BigInt(milestoneStep),rewardStepBig=BigInt(rewardStep),perCycle=Number(milestoneBig/rewardStepBig);
- const base=BigNum.from(firstLevelBig),cycleDelta=BigNum.from(milestoneBig),cycleDelta2=BigNum.mul(cycleDelta,cycleDelta);
- const normal=rewardEventPolynomial(false,rewardStep,milestoneStep,highLevel),milestone=rewardEventPolynomial(true,rewardStep,milestoneStep,highLevel);
- let cycleA2=BigNum.from(0),cycleA1=BigNum.from(0),cycleA0=BigNum.from(0);
- for(let j=0;j<perCycle;j++){
-  const eventLevel=firstLevelBig+BigInt(j)*rewardStepBig,levelBase=BigNum.add(base,BigNum.from(BigInt(j)*rewardStepBig)),levelBase2=BigNum.mul(levelBase,levelBase);
-  const isMilestone=eventLevel%milestoneBig===0n;
-  const p=isMilestone?{a2:BigNum.add(normal.a2,milestone.a2),a1:BigNum.add(normal.a1,milestone.a1),a0:BigNum.add(normal.a0,milestone.a0)}:normal;
-  cycleA2=BigNum.add(cycleA2,BigNum.mul(p.a2,cycleDelta2));
-  cycleA1=BigNum.add(cycleA1,BigNum.add(BigNum.mul(BigNum.mul(2,p.a2),BigNum.mul(levelBase,cycleDelta)),BigNum.mul(p.a1,cycleDelta)));
-  cycleA0=BigNum.add(cycleA0,BigNum.add(BigNum.add(BigNum.mul(p.a2,levelBase2),BigNum.mul(p.a1,levelBase)),p.a0));
- }
- const z=()=>BigNum.from(0),o=()=>BigNum.from(1);
- let power=[[o(),cycleA2,cycleA1,cycleA0],[z(),o(),BigNum.from(2),o()],[z(),z(),o(),o()],[z(),z(),z(),o()]];
- let result=[money,z(),z(),o()],n=cycleCount;
- while(n>0n){if((n&1n)===1n)result=matrixApply4(power,result);n>>=1n;if(n>0n)power=matrixMultiply4(power,power)}
- return BigNum.cmp(result[0],0)<0?z():result[0];
-}
-function processRewardRange(money,fromExclusive,toInclusive,rewardStep,milestoneStep,highLevel=false){
+function processRewardRange(money,fromExclusive,toInclusive,rewardStep,milestoneStep,incomePerSecond,timePerLevel){
  money=BigNum.from(money);const from=toLevelInteger(fromExclusive),to=toLevelInteger(toInclusive);
  if(to<=from)return {money,rewarded:0n};
  const step=BigInt(rewardStep),milestone=BigInt(milestoneStep),first=(from/step+1n)*step,last=(to/step)*step;
  if(last<first)return {money,rewarded:0n};
- const count=(last-first)/step+1n,perCycle=milestone/step,cycles=count/perCycle,remaining=Number(count%perCycle);
- money=applyRewardCycles(money,first,rewardStep,milestoneStep,cycles,highLevel);
- const tailStart=first+cycles*perCycle*step;
- for(let i=0;i<remaining;i++){
-  const level=tailStart+BigInt(i)*step,event=rewardEventValues(level,false,rewardStep,milestoneStep,highLevel);
-  let amount=event.additive;
-  if(level%milestone===0n)amount=BigNum.add(amount,rewardEventValues(level,true,rewardStep,milestoneStep,highLevel).additive);
-  money=BigNum.add(money,amount);
- }
- const firstMilestone=(from/milestone+1n)*milestone,lastMilestone=(to/milestone)*milestone;
+ const count=(last-first)/step+1n,firstMilestone=(from/milestone+1n)*milestone,lastMilestone=(to/milestone)*milestone;
  const milestoneCount=lastMilestone>=firstMilestone?(lastMilestone-firstMilestone)/milestone+1n:0n;
- return {money,rewarded:count+milestoneCount};
+ // 報酬総額を実際に経過したゲーム時間に連動させる。レベル上昇が速いほど1レベルあたりの報酬は小さくなる。
+ const earnedIncome=BigNum.mul(BigNum.from(incomePerSecond),BigNum.from(timePerLevel));
+ const rewardMultiplier=1+shopEffect("levelReward",0.02);
+ const normalReward=BigNum.mul(earnedIncome,0.006*rewardStep*rewardMultiplier);
+ const milestoneReward=BigNum.mul(earnedIncome,0.004*milestoneStep*rewardMultiplier);
+ const total=BigNum.add(BigNum.mul(normalReward,BigNum.from(count)),BigNum.mul(milestoneReward,BigNum.from(milestoneCount)));
+ return {money:BigNum.add(money,total),rewarded:count+milestoneCount};
 }
-function processLevelRewards(startExclusive,endInclusive){
+function processLevelRewards(startExclusive,endInclusive,incomePerSecond,timePerLevel){
  let money=moneyBN(),rewarded=0n;const start=toLevelInteger(startExclusive),end=toLevelInteger(endInclusive);
  if(end<=start)return {money,rewarded};
  const bands=[
@@ -1618,17 +1568,11 @@ function processLevelRewards(startExclusive,endInclusive){
   {from:15001n,to:99999n,step:2,milestone:20},
   {from:100000n,to:null,step:5,milestone:20}
  ];
- const highThreshold=10n**68n;
  for(const band of bands){
   const bandFrom=band.from-1n,from=start>bandFrom?start:bandFrom,to=band.to===null||end<band.to?end:band.to;
   if(to<=from)continue;
-  if(to<highThreshold){const result=processRewardRange(money,from,to,band.step,band.milestone,false);money=result.money;rewarded+=result.rewarded}
-  else{
-   const lowTo=highThreshold-1n;
-   if(lowTo>from){const result=processRewardRange(money,from,lowTo,band.step,band.milestone,false);money=result.money;rewarded+=result.rewarded}
-   const highFrom=from>lowTo?from:lowTo;
-   if(to>highFrom){const result=processRewardRange(money,highFrom,to,band.step,band.milestone,true);money=result.money;rewarded+=result.rewarded}
-  }
+  const result=processRewardRange(money,from,to,band.step,band.milestone,incomePerSecond,timePerLevel);
+  money=result.money;rewarded+=result.rewarded;
  }
  return {money,rewarded};
 }
@@ -1639,8 +1583,10 @@ function processPendingXP(){
  const currentXP=xpBN(),cost=requiredXPSum(oldLevel-1n,ups);
  if(BigNum.cmp(currentXP,cost)<0)return 0n;
  const newLevel=oldLevel+ups;if(newLevel<=oldLevel)throw new RangeError("Level progression did not advance");
- const oldMoney=moneyBN(),oldXpBig=s.xpBig,oldXp=s.xp,oldMoneyBig=s.moneyBig,oldMoneyNumber=s.money,oldGrowthMoney=s.growthMoneyEarned;
- const nextXP=BigNum.sub(currentXP,cost),rewards=processLevelRewards(oldLevel,newLevel);
+ const oldMoney=moneyBN(),oldXpBig=s.xpBig,oldXp=s.xp,oldMoneyBig=s.moneyBig,oldMoneyNumber=s.money,oldGrowthMoney=s.growthMoneyEarned,oldRewardElapsed=s.levelRewardElapsed;
+ const elapsedSeconds=Math.max(0,Math.min(31536000,Number(s.levelRewardElapsed)||0));
+ const timePerLevel=BigNum.div(BigNum.from(elapsedSeconds),BigNum.from(ups)),incomePerSecond=totalIncomeBN();
+ const nextXP=BigNum.sub(currentXP,cost),rewards=processLevelRewards(oldLevel,newLevel,incomePerSecond,timePerLevel);
  if(!rewards||!rewards.money||typeof rewards.rewarded!=="bigint")throw new TypeError("Invalid level reward result");
  const nextMoney=BigNum.from(rewards.money),rewardGain=BigNum.sub(nextMoney,oldMoney);
  if(BigNum.cmp(nextXP,0)<0||BigNum.cmp(rewardGain,0)<0)throw new RangeError("Invalid level settlement result");
@@ -1648,9 +1594,9 @@ function processPendingXP(){
  const nextGrowthMoney=!s.admin&&BigNum.cmp(rewardGain,0)>0?BigNum.json(BigNum.add(BigNum.from(s.growthMoneyEarned||0),rewardGain)):oldGrowthMoney;
  // XP・所持金・レベル・報酬通知用集計は全計算が成功した後にまとめて確定する。
  try{
-  setXPBN(nextXP);setMoneyBN(nextMoney);s.level=newLevel;s.growthMoneyEarned=nextGrowthMoney;
+  setXPBN(nextXP);setMoneyBN(nextMoney);s.level=newLevel;s.growthMoneyEarned=nextGrowthMoney;s.levelRewardElapsed=0;
  }catch(commitError){
-  s.xpBig=oldXpBig;s.xp=oldXp;s.moneyBig=oldMoneyBig;s.money=oldMoneyNumber;s.level=oldLevel;s.growthMoneyEarned=oldGrowthMoney;
+  s.xpBig=oldXpBig;s.xp=oldXp;s.moneyBig=oldMoneyBig;s.money=oldMoneyNumber;s.level=oldLevel;s.growthMoneyEarned=oldGrowthMoney;s.levelRewardElapsed=oldRewardElapsed;
   throw commitError;
  }
  pendingLevelUps=nextPendingLevelUps;pendingReward=nextPendingReward;pendingRewardedLevels=nextPendingRewardedLevels;
@@ -2820,6 +2766,7 @@ function applyOfflineProgress(){if(tsActive()){s.lastSeen=Date.now();return;}
  s.on=false;s.mpXpBoost=false;s.mpMoneyBoost=false;s.continuousUseSeconds=0;
  const moneyRate=Math.min(1,shopEffect("offlineMoney",0.05)*(1+(Number(s.timeSpace?.facilityEvo?.[3]?.unique)||0)*0.05));
  const xpRate=Math.min(1,shopEffect("offlineXp",0.05)*(1+(Number(s.timeSpace?.facilityEvo?.[3]?.unique)||0)*0.05));
+ s.levelRewardElapsed=Math.min(31536000,Math.max(0,Number(s.levelRewardElapsed)||0)+elapsed*moneyRate);
  const baseOfflineMoney=BigNum.mul(baseIncomeRateBN(),elapsed*moneyRate);
  const facilityOffline=collectFacilityPayouts(elapsed,moneyRate,xpRate);
  const earnedMoney=BigNum.add(baseOfflineMoney,facilityOffline.money);
@@ -3558,7 +3505,7 @@ function loop(now){
   }else{autoTapTimer=0;const tsv=tsEnsure();if(tsv.mpRecoveryDelay<=0&&!s.admin)s.mp=Math.min(maxMP(),s.mp+dt*(0.15*(1+shopEffect("mpRegen",0.05))*(1+skillMpRegenBonus())*(tsv.echo.levels[0]>=2?1.1:1)*(tsv.recoverySeconds>0?2:1)))}
   if(!s.admin)s.mp=Math.min(maxMP(),s.mp);
   try{if(!tsActive()&&!s.battlePaused){battleUpdateBossTimer(dt);battleAutoTimer+=dt;const battleInterval=battleAttackInterval();let battleTicks=0;while(battleAutoTimer>=battleInterval&&battleTicks<20){battleAutoTimer-=battleInterval;battleApplyDamage(1);battleTicks++}}}catch(battleErr){if(now-lastLoopErrorLog>=5000){lastLoopErrorLog=now;console.error("戦闘処理エラー",battleErr);const battleLog=$("battleLog");if(battleLog)battleLog.textContent="戦闘処理でエラーが発生しました。経験値・レベル処理は継続しています。";}}
-   if(!tsActive())addMoneyBN(BigNum.mul(baseIncomeRateBN(),dt));
+   if(!tsActive()){s.levelRewardElapsed=Math.min(31536000,Math.max(0,Number(s.levelRewardElapsed)||0)+dt);addMoneyBN(BigNum.mul(baseIncomeRateBN(),dt));}
   if(!tsActive()){const facilityPayout=collectFacilityPayouts(dt);if(BigNum.cmp(facilityPayout.money,0)>0)addMoneyBN(facilityPayout.money);if(BigNum.cmp(facilityPayout.xp,0)>0)gainXP(facilityPayout.xp);}
   // XPバーは独立更新し、画面全体の再描画を待たない。
   if(now-lastXpBarUpdate>=50){lastXpBarUpdate=now;updateXPBars()}
